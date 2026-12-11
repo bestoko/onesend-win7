@@ -3,13 +3,14 @@ const { app, BrowserWindow, dialog, protocol, session, powerSaveBlocker } = requ
 const fs = require('fs');
 const path = require('path');
 const { assetPath, cameraAllowed } = require('./policy.cjs');
-const portableRoot = app.isPackaged ? path.dirname(process.execPath) : __dirname;
+const portableRoot = process.env.ONESEND_PORTABLE_HOME ||
+  (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const dataRoot = path.join(portableRoot, 'OneSendData');
 try {
   fs.mkdirSync(dataRoot, { recursive: true });
   fs.accessSync(dataRoot, fs.constants.W_OK);
 } catch (error) {
-  dialog.showErrorBox('OneSend', '请将整个便携目录解压到有写入权限的位置。\n' + error.message);
+  dialog.showErrorBox('OneSend', '请将便携程序放到有写入权限的位置。\n' + error.message);
   app.exit(1);
 }
 app.setPath('userData', dataRoot);

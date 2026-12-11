@@ -1,8 +1,18 @@
 # OneSend Win7 · Windows 7 特化版
 
-这是基于 OneSend 的 Windows 7 SP1 便携版，面向 32 位（x86）和 64 位（x64）系统，支持通过摄像头和屏幕二维码离线传输文件。便携版的使用、构建和验证状态见 [Windows 7 使用说明](desktop-win7/README.md)。
+这是基于 OneSend 的 Windows 7 SP1 特化版，支持通过摄像头和屏幕二维码离线传输文件。
 
-This fork adapts OneSend for Windows 7 SP1 (x86 and x64). See the [portable edition guide](desktop-win7/README.md) for usage, builds, and Windows 7 verification status.
+## 下载单文件便携版
+
+当前版本 **1.5.4（202612110924）**。按系统位数任选一个 EXE，放到可写目录后双击运行。
+
+- [64 位（x64）单文件 EXE](https://github.com/bestoko/onesend-win7/releases/download/win7-v1.5.4-202612110924/OneSend-1.5.4-202612110924-Win7-x64-portable.exe)
+- [32 位（x86）单文件 EXE](https://github.com/bestoko/onesend-win7/releases/download/win7-v1.5.4-202612110924/OneSend-1.5.4-202612110924-Win7-ia32-portable.exe)
+- [发布说明与 SHA-256 校验](https://github.com/bestoko/onesend-win7/releases/tag/win7-v1.5.4-202612110924)
+
+首次启动需要解包，可能要等几秒。运行组件缓存在 `%LOCALAPPDATA%\OneSend\runtime`，应用数据写入 EXE 同目录的 `OneSendData`。显卡驱动导致黑屏时，可用参数 `--software-rendering` 启动。双架构已在 Windows 11 上验证，Windows 7 SP1 实机待验。
+
+This fork provides standalone x64 and x86 EXE downloads for Windows 7 SP1. See the [portable edition guide](desktop-win7/README.md) for usage, builds, and verification status.
 
 下文为上游 OneSend 项目说明。其中的发布链接指向上游版本。
 

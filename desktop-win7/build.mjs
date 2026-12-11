@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 process.chdir(root);
-const releaseTime = process.env.ONESEND_RELEASE_PUBLISHED_AT || '202610161012';
+const releaseTime = process.env.ONESEND_RELEASE_PUBLISHED_AT || '202612110924';
 if (!/^\d{12}$/.test(releaseTime)) throw new Error('Invalid release timestamp');
 const out = path.join(root, 'build');
 await mkdir(path.join(out, 'ui'), {recursive: true});

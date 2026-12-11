@@ -9,8 +9,9 @@
 
 ## 使用
 
-`release/` 中提供 x64 和 ia32 两种 ZIP，分别约 96 MB、90 MB。
-解压全部内容到可写目录，运行 `OneSend.exe`。不要单独复制 exe。
+在仓库首页下载系统位数对应的单文件 EXE，放到可写目录后双击运行。首次启动会把运行组件解包到 `%LOCALAPPDATA%\OneSend\runtime`，以后启动可复用缓存。`OneSendData/` 位于下载的 EXE 旁边。黑屏时可在命令行给 EXE 加上 `--software-rendering`。应用退出后可删除运行缓存，下一次启动会重新解包。
+
+使用本地构建的 ZIP 时，解压全部内容到可写目录，运行其中的 `OneSend.exe`。
 黑屏时先退出，使用 `软件渲染启动.cmd`。
 缓存和日志保存在 `OneSendData/`，压缩包不包含测试生成的缓存。
 接收完成后需要点击“保存”并确认路径；取消或失败可以重试。
@@ -42,6 +43,10 @@ node smoke.mjs ia32 "release/OneSend-1.5.4-$stamp-Win7-ia32-portable/OneSend.exe
 Electron 下载由 `@electron/get` 校验官方 SHA256 清单。若需要代理，使用
 `ELECTRON_GET_USE_PROXY=1` 和 `GLOBAL_AGENT_HTTP_PROXY` 环境变量。
 便携包文件名包含构建时间，并生成 `.sha256` 文件。应用数据不会装入 ZIP。
+
+单文件 EXE 使用 Go 1.20.14 构建启动器。完成上面的 ZIP 打包后运行
+`node single-package.mjs x64 <Go 1.20.14 的 go.exe 路径>` 和
+`node single-package.mjs ia32 <Go 1.20.14 的 go.exe 路径>`。
 
 构建器对上游界面做少量适配：禁用 CIMBAR，手机接收引导使用官网地址，
 保留本地预览并以沙箱隔离 HTML 文件，另存功能调用本地保存对话框。
