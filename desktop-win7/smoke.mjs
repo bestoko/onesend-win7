@@ -8,9 +8,13 @@ import QRCode from 'qrcode';
 import { OpticalSender, encodeTransferFile } from '../website/app/web-transfer-protocol.mjs';
 const arch = process.argv[2] || 'x64';
 const executable = process.argv[3];
-const output = path.resolve('.cache/smoke-' + arch);
+const patterned = process.argv.includes('--pattern-camera');
+const timerCamera = process.argv.includes('--timer-camera');
+const output = path.resolve(`.cache/smoke-${arch}-${timerCamera ? 'timer' : 'video'}${patterned ? '-pattern' : ''}`);
 await mkdir(output, {recursive: true});
-const payload = Buffer.from(Array.from({length: 48}, (_, index) =>
+const payload = Buffer.from(patterned
+  ? 'OneSend Win7 portable synthetic camera test 1796940000131\n中文文件互通\n'.repeat(42)
+  : Array.from({length: 48}, (_, index) =>
   createHash('sha256').update(`OneSend Win7 test frame ${index}`).digest('hex')
 ).join('\n') + '\n中文文件互通\n', 'utf8');
 const sender = new OpticalSender(encodeTransferFile({name: 'camera-test.txt', mimeType: 'text/plain', bytes: payload}), 'reliable', 0x11223344);
@@ -79,7 +83,7 @@ try {
   await page.getByRole('button', {name: '继续', exact: true}).click();
   await page.getByRole('button', {name: '结束', exact: true}).click();
   await page.getByRole('tab', {name: '接收', exact: true}).click();
-  if (process.argv.includes('--timer-camera')) {
+  if (timerCamera) {
     await page.evaluate(() => {
       Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {value: undefined});
     });
@@ -91,17 +95,19 @@ try {
   }, saved);
   await page.getByRole('button', {name: '开启摄像头', exact: true}).click();
   try {
-    await page.getByText('接收中 · 20% · 帧 1', {exact: true}).waitFor();
-    if (process.argv.includes('--timer-camera')) {
-      await page.getByRole('button', {name: '暂停', exact: true}).click();
-    } else {
-      await page.locator('.web-camera-stage video').evaluate(video => {
-        video.srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));
-      });
-      await page.getByText(/摄像头已断开/).waitFor();
+    if (!patterned) {
+      await page.getByText('接收中 · 20% · 帧 1', {exact: true}).waitFor();
+      if (timerCamera) {
+        await page.getByRole('button', {name: '暂停', exact: true}).click();
+      } else {
+        await page.locator('.web-camera-stage video').evaluate(video => {
+          video.srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));
+        });
+        await page.getByText(/摄像头已断开/).waitFor();
+      }
+      assert.equal(await page.locator('.web-transfer-stats').last().getByText('20%', {exact: true}).count(), 1);
+      await page.getByRole('button', {name: '继续', exact: true}).click();
     }
-    assert.equal(await page.locator('.web-transfer-stats').last().getByText('20%', {exact: true}).count(), 1);
-    await page.getByRole('button', {name: '继续', exact: true}).click();
     await page.getByText('camera-test.txt', {exact: true}).first().waitFor({timeout: 30000});
   } catch (error) {
     await page.screenshot({path: path.join(output, 'failure.png'), fullPage: true});
@@ -119,6 +125,7 @@ try {
   assert.deepEqual(errors, []);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({arch, capabilities, errors,
     sender: 'sample, send, pause, resume, stop passed',
-    receiver: 'partial progress preserved after interruption, CRC verified and saved bytes match'}, null, 2));
+    receiver: patterned ? 'repetitive payload CRC verified and saved bytes match'
+      : 'partial progress preserved after interruption, CRC verified and saved bytes match'}, null, 2));
   console.log('PASS packaged app smoke test: ' + arch);
 } finally { await app.close(); }

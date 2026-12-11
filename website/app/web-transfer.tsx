@@ -1213,6 +1213,9 @@ export function WebTransfer({
         typeof video.requestVideoFrameCallback === "function" &&
         typeof video.cancelVideoFrameCallback === "function";
       let luminance = new Uint8ClampedArray(0);
+      let solvedBlocks = receiverRef.current.snapshot?.solvedBlocks ?? 0;
+      let lastProgressAt = nowMs();
+      let stalledScans = 0;
 
       const clearScheduledScan = () => {
         if (timer !== null) {
@@ -1269,16 +1272,27 @@ export function WebTransfer({
           const sx = Math.floor((vw - side) / 2);
           const sy = Math.floor((vh - side) / 2);
           // Cap decode resolution for mobile CPU while keeping dense modules.
-          const out = Math.min(side, 960);
+          const fullSize = Math.min(side, 960);
+          let out = fullSize;
+          let rotate = false;
+          if (startedAt - lastProgressAt >= 750 && fullSize >= 480) {
+            // Change the detector's scan direction or sampling scale when it
+            // repeatedly misses a QR alignment pattern.
+            const attempt = stalledScans++ % 5;
+            rotate = attempt === 1 || attempt === 3;
+            if (attempt === 4) out = Math.floor(fullSize * 0.8);
+          }
           if (capture.width !== out || capture.height !== out) {
             capture.width = out;
             capture.height = out;
           }
           context.imageSmoothingEnabled = false;
+          if (rotate) context.setTransform(0, 1, -1, 0, out, 0);
           context.drawImage(video, sx, sy, side, side, 0, 0, out, out);
+          if (rotate) context.resetTransform();
           const image = context.getImageData(0, 0, out, out);
-          if (luminance.length !== out * out) {
-            luminance = new Uint8ClampedArray(out * out);
+          if (luminance.length < fullSize * fullSize) {
+            luminance = new Uint8ClampedArray(fullSize * fullSize);
           }
           const pixels = image.data;
           for (let i = 0, j = 0; i < pixels.length; i += 4, j += 1) {
@@ -1289,10 +1303,16 @@ export function WebTransfer({
           }
 
           try {
-            const source = new RGBLuminanceSource(luminance, out, out);
+            const source = new RGBLuminanceSource(luminance.subarray(0, out * out), out, out);
             const bitmap = new BinaryBitmap(new HybridBinarizer(source));
             const result = reader.decode(bitmap, hints);
             await handleScannerResult(result as ScannerResult, cameraSession);
+            const nextSolved = receiverRef.current.snapshot?.solvedBlocks ?? 0;
+            if (nextSolved > solvedBlocks) {
+              solvedBlocks = nextSolved;
+              lastProgressAt = nowMs();
+              stalledScans = 0;
+            }
           } catch (error) {
             const name =
               error && typeof error === "object" && "name" in error
