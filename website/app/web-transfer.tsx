@@ -157,7 +157,8 @@ const SAMPLE_VIDEO_NAME = "onesend-optical-test.mp4";
 const SAMPLE_VIDEO_MIME = "video/mp4";
 
 type SenderState = "idle" | "preparing" | "ready" | "sending" | "paused";
-type ReceiverState = "idle" | "starting" | "receiving" | "complete" | "error";
+type ReceiverState =
+  | "idle" | "starting" | "receiving" | "verifying" | "complete" | "error";
 
 type SelectedFile = {
   name: string;
@@ -502,9 +503,10 @@ export function WebTransfer({
   const scannerControlsRef = useRef<ScannerControls | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const receiverStartedAtRef = useRef<number | null>(null);
+  const receiverInitialBlocksRef = useRef(0);
   const lastDecodeMissRef = useRef(0);
   const lastScanOkRef = useRef(0);
-  const scanAttemptRef = useRef(0);
+  const cameraSessionRef = useRef(0);
   const pendingBytesRef = useRef<Uint8Array | null>(null);
   const selectedFileRef = useRef<SelectedFile | null>(null);
   const selectionVersionRef = useRef(0);
@@ -526,6 +528,7 @@ export function WebTransfer({
   }
 
   function stopCameraTracks() {
+    cameraSessionRef.current += 1;
     scannerControlsRef.current?.stop();
     scannerControlsRef.current = null;
     cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1045,7 +1048,7 @@ export function WebTransfer({
     );
   }
 
-  async function handleScannerResult(result: ScannerResult) {
+  async function handleScannerResult(result: ScannerResult, cameraSession: number) {
     const rawBytes = extractScannerFrame(result);
     if (!rawBytes) {
       const now = nowMs();
@@ -1070,7 +1073,7 @@ export function WebTransfer({
     );
     setReceiverSpeed(
       formatSpeed(
-        ((event.snapshot.framesNew *
+        ((Math.max(0, event.snapshot.solvedBlocks - receiverInitialBlocksRef.current) *
           (event.snapshot.totalLength /
             Math.max(1, event.snapshot.blockCount))) *
           1000) /
@@ -1078,18 +1081,24 @@ export function WebTransfer({
       ),
     );
     if (event.error) {
+      stopCameraTracks();
       setReceiverState("error");
       setReceiverError(event.error);
       return;
     }
     if (!event.payload || !event.verified) return;
+    if (cameraSession !== cameraSessionRef.current) return;
+    stopCameraTracks();
+    const verificationSession = cameraSessionRef.current;
+    setReceiverState("verifying");
     try {
       const file = await decodeTransferFile(event.payload);
-      stopCameraTracks();
+      if (verificationSession !== cameraSessionRef.current) return;
       showReceivedFile(file);
       setReceiverPaused(false);
       setReceiverState("complete");
     } catch (error) {
+      if (verificationSession !== cameraSessionRef.current) return;
       setReceiverState("error");
       setReceiverError(describeError(error));
     }
@@ -1105,6 +1114,7 @@ export function WebTransfer({
     }
     const resumeExistingTransfer = receiverPaused && receiverProgress !== null;
     stopCameraTracks();
+    const cameraSession = cameraSessionRef.current;
     if (!resumeExistingTransfer) {
       receiverRef.current.reset();
       clearPreview();
@@ -1117,8 +1127,8 @@ export function WebTransfer({
     setScanHint(null);
     setReceiverState("starting");
     receiverStartedAtRef.current = nowMs();
+    receiverInitialBlocksRef.current = receiverRef.current.snapshot?.solvedBlocks ?? 0;
     lastScanOkRef.current = 0;
-    scanAttemptRef.current = 0;
     lastDecodeMissRef.current = 0;
 
     try {
@@ -1131,6 +1141,7 @@ export function WebTransfer({
         BarcodeFormat,
       } = await import("@zxing/library");
 
+      if (cameraSession !== cameraSessionRef.current) return;
       const video = receiverVideoRef.current;
       if (!video) throw new Error("摄像头预览尚未就绪。");
 
@@ -1145,11 +1156,25 @@ export function WebTransfer({
           frameRate: { ideal: 30, max: 30 },
         },
       });
+      if (cameraSession !== cameraSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       cameraStreamRef.current = stream;
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener("ended", () => {
+          if (cameraSession !== cameraSessionRef.current) return;
+          setReceiverPaused(receiverRef.current.snapshot !== null);
+          stopCameraTracks();
+          setReceiverState("error");
+          setReceiverError("摄像头已断开。重新连接后可继续接收。");
+        }, { once: true });
+      }
       video.srcObject = stream;
       video.setAttribute("playsinline", "true");
       video.muted = true;
       await video.play();
+      if (cameraSession !== cameraSessionRef.current) return;
 
       const hints = new Map();
       hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE]);
@@ -1170,36 +1195,59 @@ export function WebTransfer({
 
       let cancelled = false;
       let timer: number | null = null;
-      let busy = false;
+      let videoFrame: number | null = null;
+      let useVideoFrames =
+        typeof video.requestVideoFrameCallback === "function" &&
+        typeof video.cancelVideoFrameCallback === "function";
+      let luminance = new Uint8ClampedArray(0);
 
-      const stop = () => {
-        cancelled = true;
+      const clearScheduledScan = () => {
         if (timer !== null) {
           window.clearTimeout(timer);
           timer = null;
         }
+        if (videoFrame !== null) {
+          video.cancelVideoFrameCallback(videoFrame);
+          videoFrame = null;
+        }
+      };
+      const stop = () => {
+        cancelled = true;
+        clearScheduledScan();
       };
 
       scannerControlsRef.current = { stop };
 
-      const schedule = (delayMs: number) => {
+      const schedule = (fallbackDelayMs: number) => {
         if (cancelled) return;
+        if (useVideoFrames) {
+          videoFrame = video.requestVideoFrameCallback(() => {
+            clearScheduledScan();
+            void tick();
+          });
+          // Some capture devices stop delivering frame callbacks after a stall.
+          timer = window.setTimeout(() => {
+            clearScheduledScan();
+            useVideoFrames = false;
+            void tick();
+          }, 250);
+          return;
+        }
         timer = window.setTimeout(() => {
+          timer = null;
           void tick();
-        }, delayMs);
+        }, fallbackDelayMs);
       };
 
       const tick = async () => {
-        if (cancelled || busy) {
-          schedule(40);
-          return;
-        }
-        busy = true;
+        if (cancelled) return;
+        const startedAt = nowMs();
+        let scanInterval = 33;
         try {
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (vw < 32 || vh < 32 || video.readyState < 2) {
-            schedule(80);
+            scanInterval = 80;
             return;
           }
 
@@ -1216,7 +1264,9 @@ export function WebTransfer({
           context.imageSmoothingEnabled = false;
           context.drawImage(video, sx, sy, side, side, 0, 0, out, out);
           const image = context.getImageData(0, 0, out, out);
-          const luminance = new Uint8ClampedArray(out * out);
+          if (luminance.length !== out * out) {
+            luminance = new Uint8ClampedArray(out * out);
+          }
           const pixels = image.data;
           for (let i = 0, j = 0; i < pixels.length; i += 4, j += 1) {
             // BT.601 luminance, integer approx.
@@ -1225,12 +1275,11 @@ export function WebTransfer({
               10;
           }
 
-          scanAttemptRef.current += 1;
           try {
             const source = new RGBLuminanceSource(luminance, out, out);
             const bitmap = new BinaryBitmap(new HybridBinarizer(source));
             const result = reader.decode(bitmap, hints);
-            await handleScannerResult(result as ScannerResult);
+            await handleScannerResult(result as ScannerResult, cameraSession);
           } catch (error) {
             const name =
               error && typeof error === "object" && "name" in error
@@ -1258,16 +1307,20 @@ export function WebTransfer({
               // ignore
             }
           }
+        } catch (error) {
+          if (cameraSession !== cameraSessionRef.current) return;
+          stopCameraTracks();
+          setReceiverState("error");
+          setReceiverError(describeError(error));
         } finally {
-          busy = false;
-          // ~12–15 Hz scan loop — enough for 140ms sender dwell without melting phone CPUs.
-          schedule(70);
+          schedule(Math.max(8, scanInterval - (nowMs() - startedAt)));
         }
       };
 
       setReceiverState("receiving");
       schedule(30);
     } catch (error) {
+      if (cameraSession !== cameraSessionRef.current) return;
       stopCameraTracks();
       if (options?.automatic) {
         setReceiverState("idle");
@@ -1565,7 +1618,7 @@ export function WebTransfer({
                         <h3 id="web-receive-action-title">开启接收</h3>
                       </div>
                       <div className="web-transfer-actions web-transfer-actions-primary">
-                        {!cameraIsActive && receiverState !== "complete" && (
+                        {!cameraIsActive && receiverState !== "verifying" && receiverState !== "complete" && (
                           <button
                             className="button button-primary"
                             type="button"
@@ -1592,6 +1645,8 @@ export function WebTransfer({
                           ? copy.scanning
                           : receiverState === "receiving"
                             ? `${copy.receiving} · ${receiverPercent}% · 帧 ${receiverProgress?.framesNew ?? 0}${scanHint ? ` · ${scanHint}` : ""}`
+                            : receiverState === "verifying"
+                              ? "正在校验文件…"
                             : receiverState === "complete" && receivedFile
                               ? `${copy.complete} · ${receivedFile.name}`
                               : receiverError

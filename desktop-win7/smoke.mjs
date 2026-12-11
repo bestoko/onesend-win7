@@ -2,31 +2,44 @@
 import { _electron } from 'playwright-core';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import QRCode from 'qrcode';
 import { OpticalSender, encodeTransferFile } from '../website/app/web-transfer-protocol.mjs';
 const arch = process.argv[2] || 'x64';
+const executable = process.argv[3];
 const output = path.resolve('.cache/smoke-' + arch);
 await mkdir(output, {recursive: true});
-const payload = Buffer.from(`OneSend Win7 portable synthetic camera test ${Date.now()}\n中文文件互通\n`, 'utf8');
+const payload = Buffer.from(Array.from({length: 48}, (_, index) =>
+  createHash('sha256').update(`OneSend Win7 test frame ${index}`).digest('hex')
+).join('\n') + '\n中文文件互通\n', 'utf8');
 const sender = new OpticalSender(encodeTransferFile({name: 'camera-test.txt', mimeType: 'text/plain', bytes: payload}), 'reliable', 0x11223344);
-const frame = sender.nextFrame().bytes;
-const qr = QRCode.create([{data: new Uint8ClampedArray(frame), mode: 'byte'}], {errorCorrectionLevel: 'M', maskPattern: frame.at(-4) & 7});
 const width = 1280, height = 720, scale = 6;
-const yuv = Buffer.alloc(width * height * 3 / 2, 128);
-yuv.fill(255, 0, width * height);
-const left = Math.floor((width - qr.modules.size * scale) / 2);
-const top = Math.floor((height - qr.modules.size * scale) / 2);
-for (let y = 0; y < qr.modules.size; y++) for (let x = 0; x < qr.modules.size; x++) {
-  if (!qr.modules.get(y,x)) continue;
-  for (let dy = 0; dy < scale; dy++) yuv.fill(0,
-    (top + y * scale + dy) * width + left + x * scale,
-    (top + y * scale + dy) * width + left + x * scale + scale);
+const videoFrames = [Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420jpeg\n`)];
+for (let i = 0; i < Math.ceil(sender.blockCount * 2 / 4) * 5; i++) {
+  const frame = sender.nextFrame().bytes;
+  const qr = QRCode.create([{data: new Uint8ClampedArray(frame), mode: 'byte'}], {errorCorrectionLevel: 'M', maskPattern: frame.at(-4) & 7});
+  const yuv = Buffer.alloc(width * height * 3 / 2, 128);
+  yuv.fill(255, 0, width * height);
+  const left = Math.floor((width - qr.modules.size * scale) / 2);
+  const top = Math.floor((height - qr.modules.size * scale) / 2);
+  for (let y = 0; y < qr.modules.size; y++) {
+    for (let x = 0; x < qr.modules.size; x++) {
+      if (!qr.modules.get(y, x)) continue;
+      for (let dy = 0; dy < scale; dy++) {
+        const offset = (top + y * scale + dy) * width + left + x * scale;
+        yuv.fill(0, offset, offset + scale);
+      }
+    }
+  }
+  // Hold each QR across two camera frames to make this a deterministic smoke
+  // test even when another process briefly occupies the CPU.
+  videoFrames.push(Buffer.from('FRAME\n'), yuv, Buffer.from('FRAME\n'), yuv);
 }
 const video = path.join(output, 'camera.y4m');
-await writeFile(video, Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420jpeg\n`), Buffer.from('FRAME\n'), yuv]));
+await writeFile(video, Buffer.concat(videoFrames));
 const app = await _electron.launch({
-  executablePath: path.resolve(`release/OneSend-1.5.4-Win7-${arch}-portable/OneSend.exe`),
+  executablePath: path.resolve(executable || `release/OneSend-1.5.4-Win7-${arch}-portable/OneSend.exe`),
   args: ['--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`, '--software-rendering'],
   timeout: 30000,
 });
@@ -37,6 +50,8 @@ try {
   page.on('console', m => consoleMessages.push(m.type() + ': ' + m.text()));
   page.on('pageerror', e => errors.push(e.message));
   await page.getByRole('heading', {name:'屏幕与摄像头之间传文件'}).waitFor();
+  assert.match(await page.locator('.portable-meta').innerText(),
+    /^\d+\.\d+\.\d+（\d{12}） · Windows 7 便携版$/);
   const capabilities = await page.evaluate(() => ({secure: isSecureContext, camera: !!navigator.mediaDevices?.getUserMedia,
     decompression: typeof DecompressionStream, node: typeof (window).require, chrome: navigator.userAgent}));
   assert.equal(capabilities.secure, true);
@@ -57,6 +72,11 @@ try {
   await page.getByRole('button', {name: '继续', exact: true}).click();
   await page.getByRole('button', {name: '结束', exact: true}).click();
   await page.getByRole('tab', {name: '接收', exact: true}).click();
+  if (process.argv.includes('--timer-camera')) {
+    await page.evaluate(() => {
+      Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {value: undefined});
+    });
+  }
   const saved = path.join(output, 'saved-camera-test.txt');
   await app.evaluate(({dialog, session}, dest) => {
     dialog.showMessageBox = async () => ({response: 0, checkboxChecked: false});
