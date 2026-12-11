@@ -32,9 +32,11 @@ for (let i = 0; i < Math.ceil(sender.blockCount * 2 / 4) * 5; i++) {
       }
     }
   }
-  // Hold each QR across two camera frames to make this a deterministic smoke
-  // test even when another process briefly occupies the CPU.
-  videoFrames.push(Buffer.from('FRAME\n'), yuv, Buffer.from('FRAME\n'), yuv);
+  // Give the test a stable window to interrupt reception after the first block.
+  const repeats = i === 0 ? 12 : 2;
+  for (let repeat = 0; repeat < repeats; repeat++) {
+    videoFrames.push(Buffer.from('FRAME\n'), yuv);
+  }
 }
 const video = path.join(output, 'camera.y4m');
 await writeFile(video, Buffer.concat(videoFrames));
@@ -89,6 +91,17 @@ try {
   }, saved);
   await page.getByRole('button', {name: '开启摄像头', exact: true}).click();
   try {
+    await page.getByText('接收中 · 20% · 帧 1', {exact: true}).waitFor();
+    if (process.argv.includes('--timer-camera')) {
+      await page.getByRole('button', {name: '暂停', exact: true}).click();
+    } else {
+      await page.locator('.web-camera-stage video').evaluate(video => {
+        video.srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));
+      });
+      await page.getByText(/摄像头已断开/).waitFor();
+    }
+    assert.equal(await page.locator('.web-transfer-stats').last().getByText('20%', {exact: true}).count(), 1);
+    await page.getByRole('button', {name: '继续', exact: true}).click();
     await page.getByText('camera-test.txt', {exact: true}).first().waitFor({timeout: 30000});
   } catch (error) {
     await page.screenshot({path: path.join(output, 'failure.png'), fullPage: true});
@@ -105,6 +118,7 @@ try {
   assert.deepEqual(await readFile(saved), payload);
   assert.deepEqual(errors, []);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({arch, capabilities, errors,
-    sender: 'sample, send, pause, resume, stop passed', receiver: 'synthetic camera QR decoded, CRC verified and saved bytes match'}, null, 2));
+    sender: 'sample, send, pause, resume, stop passed',
+    receiver: 'partial progress preserved after interruption, CRC verified and saved bytes match'}, null, 2));
   console.log('PASS packaged app smoke test: ' + arch);
 } finally { await app.close(); }
