@@ -1,11 +1,10 @@
 # OneSend Windows 7 便携兼容版
 
-基于上游提交 `39e95ce59df2f2dc38d2556dd4239cec6a0ca35f`。
-版本 `1.5.4（202610161012）`，时间为 Asia/Shanghai。
+上游基线为 `39e95ce59df2f2dc38d2556dd4239cec6a0ca35f`，便携版在此基础上优化了二维码发送和摄像头接收。
+应用页脚和包内使用说明显示版本及 Asia/Shanghai 构建时间。
 
-当前 Flutter 桌面栈不能直接提供 Windows 7 支持。本目录使用 Electron
-22.3.27（Chromium 108），直接打包上游 `website/app/web-transfer.tsx` 和
-`web-transfer-protocol.mjs`，构建目标为 Chromium 108。上游 Flutter 源码未修改。
+本目录使用 Electron 22.3.27（Chromium 108），打包本仓库的
+`website/app/web-transfer.tsx` 和 `web-transfer-protocol.mjs`，构建目标为 Chromium 108。
 没有安装器、WebView2、远程网站运行依赖或自动更新。
 
 ## 使用
@@ -30,16 +29,19 @@ Windows 7 仅运行产物，无需安装这些构建工具。本次实际使用 
 cd desktop-win7
 npm ci
 npm test
+$env:ONESEND_RELEASE_PUBLISHED_AT = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId(
+  [DateTimeOffset]::UtcNow, 'China Standard Time').ToString('yyyyMMddHHmm')
 npm run build
 npm run package -- x64
 npm run package -- ia32
-node smoke.mjs x64
-node smoke.mjs ia32
+$stamp = $env:ONESEND_RELEASE_PUBLISHED_AT
+node smoke.mjs x64 "release/OneSend-1.5.4-$stamp-Win7-x64-portable/OneSend.exe"
+node smoke.mjs ia32 "release/OneSend-1.5.4-$stamp-Win7-ia32-portable/OneSend.exe" --timer-camera
 ```
 
 Electron 下载由 `@electron/get` 校验官方 SHA256 清单。若需要代理，使用
 `ELECTRON_GET_USE_PROXY=1` 和 `GLOBAL_AGENT_HTTP_PROXY` 环境变量。
-便携包同时生成 `.sha256` 文件。应用数据不会装入 ZIP。
+便携包文件名包含构建时间，并生成 `.sha256` 文件。应用数据不会装入 ZIP。
 
 构建器对上游界面做少量适配：禁用 CIMBAR，手机接收引导使用官网地址，
 保留本地预览并以沙箱隔离 HTML 文件，另存功能调用本地保存对话框。
@@ -48,10 +50,11 @@ Electron 禁用 Node 集成，启用上下文隔离和渲染沙箱，仅授权�
 
 ## 已验证与待验证
 
-11 项单元及协议测试通过：三种二维码模式、CRC、原始字节提取、
-Flutter 夹具读取、资源路径边界和摄像头权限。
+12 项单元及协议测试通过，覆盖三种二维码模式、CRC、原始字节提取、
+发送预览、Flutter 夹具读取、资源路径边界和摄像头权限。
 两种架构均在 Windows 11 上运行实际打包程序，验证了发送、暂停、继续、结束，
-并通过模拟摄像头读取二维码、完整性校验、保存以及逐字节比对。
+并通过模拟摄像头读取多帧二维码、校验、保存及逐字节比对。x64 使用视频帧回调，
+ia32 测试强制使用定时器回退。
 检查了二维码方形尺寸及容器完整显示，截图和结果位于 `.cache/smoke-*/`。
 
 尚未验证 Windows 7 SP1 真机启动、真实摄像头驱动、显卡兼容、实体手机双向

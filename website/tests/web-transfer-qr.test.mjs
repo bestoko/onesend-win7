@@ -14,7 +14,7 @@ import {
 const webTransferSource = readFileSync(
   resolve(import.meta.dirname, "../app/web-transfer.tsx"),
   "utf8",
-);
+).replaceAll("\r\n", "\n");
 
 async function loadQrDisplayStrategy() {
   const start = webTransferSource.indexOf("export const QR_DISPLAY_POLICY");

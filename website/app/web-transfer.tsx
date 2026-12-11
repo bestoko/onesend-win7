@@ -296,14 +296,12 @@ function drawQr(
   if (canvas.width !== pixelSize || canvas.height !== pixelSize) {
     canvas.width = pixelSize;
     canvas.height = pixelSize;
+    // Keep CSS and bitmap sizes equal to avoid filtering the QR modules.
+    canvas.style.setProperty("width", `${pixelSize}px`, "important");
+    canvas.style.setProperty("height", `${pixelSize}px`, "important");
+    canvas.style.setProperty("max-width", "none", "important");
+    canvas.style.setProperty("image-rendering", "pixelated");
   }
-  // Keep CSS size equal to the bitmap so modules are not bilinear-filtered.
-  // The compact mobile stylesheet has a max-width !important rule, so these
-  // inline declarations must carry the same priority to preserve 1:1 pixels.
-  canvas.style.setProperty("width", `${pixelSize}px`, "important");
-  canvas.style.setProperty("height", `${pixelSize}px`, "important");
-  canvas.style.setProperty("max-width", "none", "important");
-  canvas.style.setProperty("image-rendering", "pixelated");
 
   const context = canvas.getContext("2d");
   if (!context) throw new Error("The browser cannot draw a visual code.");
@@ -314,12 +312,15 @@ function drawQr(
   for (let row = 0; row < symbol.modules.size; row += 1) {
     for (let column = 0; column < symbol.modules.size; column += 1) {
       if (!symbol.modules.get(row, column)) continue;
+      let end = column + 1;
+      while (end < symbol.modules.size && symbol.modules.get(row, end)) end += 1;
       context.fillRect(
         (column + marginModules) * modulePx,
         (row + marginModules) * modulePx,
-        modulePx,
+        (end - column) * modulePx,
         modulePx,
       );
+      column = end - 1;
     }
   }
 }
@@ -495,9 +496,10 @@ export function WebTransfer({
   const modeNoticeTimerRef = useRef<number | null>(null);
   const senderCanvasRef = useRef<HTMLCanvasElement>(null);
   const senderRef = useRef<OpticalSender | null>(null);
-  const senderTimerRef = useRef<number | null>(null);
+  const senderAnimationRef = useRef<number | null>(null);
   const senderStartedAtRef = useRef<number | null>(null);
   const senderFramesRef = useRef(0);
+  const senderStatsAtRef = useRef(0);
   const receiverVideoRef = useRef<HTMLVideoElement>(null);
   const receiverRef = useRef(new OpticalReceiver());
   const scannerControlsRef = useRef<ScannerControls | null>(null);
@@ -521,9 +523,9 @@ export function WebTransfer({
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   function clearSenderTimer() {
-    if (senderTimerRef.current !== null) {
-      window.clearInterval(senderTimerRef.current);
-      senderTimerRef.current = null;
+    if (senderAnimationRef.current !== null) {
+      window.cancelAnimationFrame(senderAnimationRef.current);
+      senderAnimationRef.current = null;
     }
   }
 
@@ -710,11 +712,9 @@ export function WebTransfer({
     // before pressing send (and so canvas sizing is correct early).
     requestAnimationFrame(() => {
       const canvas = senderCanvasRef.current;
-      if (!canvas || senderRef.current !== sender) return;
+      if (!canvas || senderRef.current !== sender || senderFramesRef.current > 0) return;
       try {
-        drawQr(canvas, sender.nextFrame().bytes, nextMode);
-        // Rewind logical progress: we peeked one frame only for preview.
-        senderRef.current = new OpticalSender(payload, nextMode);
+        drawQr(canvas, sender.nextFrame({ advance: false }).bytes, nextMode);
       } catch (error) {
         setSenderError(describeError(error));
       }
@@ -831,25 +831,28 @@ export function WebTransfer({
   function emitSenderFrame() {
     const sender = senderRef.current;
     const canvas = senderCanvasRef.current;
-    if (!sender || !canvas) return;
+    if (!sender || !canvas) return false;
     try {
       const frame = sender.nextFrame();
       const qrMode = isQrMode(modeRef.current) ? modeRef.current : "reliable";
       drawQr(canvas, frame.bytes, qrMode);
       senderFramesRef.current += 1;
-      const elapsed = Math.max(
-        1,
-        nowMs() - (senderStartedAtRef.current ?? nowMs()),
-      );
-      const usefulBytes =
-        (senderFramesRef.current * sender.mode.blockLength * 4) / 5;
-      setSenderProgress(frame.passProgress);
-      setSenderPass(frame.passNumber);
-      setSenderSpeed(formatSpeed((usefulBytes * 1000) / elapsed));
+      const now = nowMs();
+      if (now - senderStatsAtRef.current >= 200 || senderFramesRef.current === 1) {
+        senderStatsAtRef.current = now;
+        const elapsed = Math.max(1, now - (senderStartedAtRef.current ?? now));
+        const usefulBytes =
+          (senderFramesRef.current * sender.mode.blockLength * 4) / 5;
+        setSenderProgress(frame.passProgress);
+        setSenderPass(frame.passNumber);
+        setSenderSpeed(formatSpeed((usefulBytes * 1000) / elapsed));
+      }
+      return true;
     } catch (error) {
       clearSenderTimer();
       setSenderState("ready");
       setSenderError(describeError(error));
+      return false;
     }
   }
 
@@ -860,12 +863,21 @@ export function WebTransfer({
     senderFramesRef.current = 0;
     setSenderError(null);
     setSenderState("sending");
-    emitSenderFrame();
     const qrMode = isQrMode(modeRef.current) ? modeRef.current : "reliable";
-    senderTimerRef.current = window.setInterval(
-      emitSenderFrame,
-      displayIntervalMs(qrMode),
-    );
+    const dwellMs = displayIntervalMs(qrMode);
+    let lastFrameAt = -Infinity;
+    const animate = (timestamp: number) => {
+      if (timestamp - lastFrameAt >= dwellMs - 1) {
+        if (!emitSenderFrame()) {
+          clearSenderTimer();
+          return;
+        }
+        // Start a fresh dwell after a missed refresh instead of catching up.
+        lastFrameAt = timestamp;
+      }
+      senderAnimationRef.current = window.requestAnimationFrame(animate);
+    };
+    senderAnimationRef.current = window.requestAnimationFrame(animate);
   }
 
   function pauseSender() {
@@ -1089,6 +1101,7 @@ export function WebTransfer({
     if (!event.payload || !event.verified) return;
     if (cameraSession !== cameraSessionRef.current) return;
     stopCameraTracks();
+    receiverRef.current.reset();
     const verificationSession = cameraSessionRef.current;
     setReceiverState("verifying");
     try {

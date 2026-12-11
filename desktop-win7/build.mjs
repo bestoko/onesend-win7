@@ -15,7 +15,11 @@ const exactReplace = (text, from, to) => {
 await build({
   absWorkingDir: root, entryPoints: ['entry.tsx'], bundle: true, outfile: 'build/ui/app.js',
   platform: 'browser', target: 'chrome108', jsx: 'automatic', minify: true,
-  nodePaths: [path.join(root, 'node_modules')],
+  // Use the portable lockfile even when the website has its own node_modules.
+  // A second React instance would leave the packaged app unable to render.
+  alias: Object.fromEntries(['react', 'react-dom', 'qrcode', '@zxing/library'].map(
+    pkg => [pkg, path.join(root, 'node_modules', pkg)]
+  )),
   define: { 'process.env.NODE_ENV': '"production"', RELEASE_LABEL: JSON.stringify(`1.5.4（${releaseTime}）`) },
   plugins: [{name: 'portable-adapter', setup(b) {
     b.onResolve({filter: /^(next\/link|\.\/brand|\.\/cimbar\/cimbar-client)$/}, () => ({path: path.join(root, 'shims.tsx')}));

@@ -49,7 +49,12 @@ try {
   const consoleMessages = [];
   page.on('console', m => consoleMessages.push(m.type() + ': ' + m.text()));
   page.on('pageerror', e => errors.push(e.message));
-  await page.getByRole('heading', {name:'屏幕与摄像头之间传文件'}).waitFor();
+  try {
+    await page.getByRole('heading', {name:'屏幕与摄像头之间传文件'}).waitFor();
+  } catch (error) {
+    console.error('Packaged renderer did not start', errors, consoleMessages);
+    throw error;
+  }
   assert.match(await page.locator('.portable-meta').innerText(),
     /^\d+\.\d+\.\d+（\d{12}） · Windows 7 便携版$/);
   const capabilities = await page.evaluate(() => ({secure: isSecureContext, camera: !!navigator.mediaDevices?.getUserMedia,

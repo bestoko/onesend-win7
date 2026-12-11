@@ -132,6 +132,16 @@ test("packs and parses the Flutter-compatible v2 frame header and CRC", () => {
   assert.equal(parseFrame(frame), null);
 });
 
+test("preview does not consume a frame or change the transfer session", () => {
+  for (const mode of ["reliable", "fast", "turbo"]) {
+    const sender = new OpticalSender(bytesOf(2_500), mode, 0x12345678);
+    const preview = sender.nextFrame({ advance: false });
+    assert.deepEqual(sender.nextFrame({ advance: false }), preview);
+    assert.deepEqual(sender.nextFrame().bytes, preview.bytes);
+    assert.equal(sender.nextFrame().sequence, 1);
+  }
+});
+
 test("round-trips a fast raw-byte transfer through the browser receiver", async () => {
   const original = bytesOf(31_000, 41);
   const envelope = encodeTransferFile({

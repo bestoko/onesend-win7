@@ -364,7 +364,7 @@ export class OpticalSender {
     this.sourceFramesEmitted = 0;
   }
 
-  nextFrame() {
+  nextFrame({ advance = true } = {}) {
     const sequence = this.sequence;
     const repair = this.usesRatelessFountain || isRepairSequence(sequence);
     const block = this.encoder.encode(sequence);
@@ -377,9 +377,11 @@ export class OpticalSender {
       totalLength: this.payload.length,
       payloadChecksum: this.payloadChecksum,
     }, block);
-    this.sequence = (this.sequence + 1) >>> 0;
-    this.framesEmitted += 1;
-    if (!repair) this.sourceFramesEmitted += 1;
+    if (advance) {
+      this.sequence = (this.sequence + 1) >>> 0;
+      this.framesEmitted += 1;
+      if (!repair) this.sourceFramesEmitted += 1;
+    }
     const progressFrames = this.usesRatelessFountain
       ? this.framesEmitted
       : this.sourceFramesEmitted;
@@ -675,6 +677,7 @@ export function encodeTransferFile({ name, mimeType, bytes }) {
     throw new Error("File metadata is too long.");
   }
   const bytesOut = new Uint8Array(26 + nameBytes.length + mimeBytes.length + input.length);
+  const checksum = crc32(input);
   const view = new DataView(bytesOut.buffer);
   bytesOut.set(ENVELOPE_MAGIC, 0);
   view.setUint8(4, ENVELOPE_VERSION);
@@ -682,9 +685,9 @@ export function encodeTransferFile({ name, mimeType, bytes }) {
   view.setUint16(6, nameBytes.length, true);
   view.setUint16(8, mimeBytes.length, true);
   view.setUint32(10, input.length, true);
-  view.setUint32(14, crc32(input), true);
+  view.setUint32(14, checksum, true);
   view.setUint32(18, input.length, true);
-  view.setUint32(22, crc32(input), true);
+  view.setUint32(22, checksum, true);
   const metadataStart = 26;
   bytesOut.set(nameBytes, metadataStart);
   bytesOut.set(mimeBytes, metadataStart + nameBytes.length);
@@ -748,10 +751,11 @@ export async function decodeTransferFile(value) {
   if (originalLength > MAX_TRANSFER_FILE_BYTES || dataStart > bytes.length || bytes.length - dataStart !== storedLength) {
     throw new Error("The file envelope lengths are invalid.");
   }
-  const stored = bytes.slice(dataStart);
+  const stored = bytes.subarray(dataStart);
   if (crc32(stored) !== storedChecksum) throw new Error("Stored file data failed its checksum.");
-  const original = (flags & 1) === 1 ? await decompressGzip(stored) : stored;
-  if (original.length !== originalLength || crc32(original) !== originalChecksum) {
+  const compressed = (flags & 1) === 1;
+  const original = compressed ? await decompressGzip(stored) : stored;
+  if (original.length !== originalLength || (compressed ? crc32(original) : storedChecksum) !== originalChecksum) {
     throw new Error("The original file failed its checksum.");
   }
   return {
