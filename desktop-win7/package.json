@@ -1,0 +1,22 @@
+{
+  "name": "onesend-win7-portable",
+  "version": "1.5.4",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node run-tests.mjs",
+    "package": "node package.mjs"
+  },
+  "dependencies": {
+    "@zxing/library": "0.23.0",
+    "qrcode": "1.5.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "@electron/get": "2.0.3",
+    "esbuild": "0.25.12",
+    "playwright-core": "1.56.1"
+  }
+}

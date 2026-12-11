@@ -1,4 +1,10 @@
-# OneSend · 扫传
+# OneSend Win7 · Windows 7 特化版
+
+这是基于 OneSend 的 Windows 7 SP1 便携版，面向 32 位（x86）和 64 位（x64）系统，支持通过摄像头和屏幕二维码离线传输文件。便携版的使用、构建和验证状态见 [Windows 7 使用说明](desktop-win7/README.md)。
+
+This fork adapts OneSend for Windows 7 SP1 (x86 and x64). See the [portable edition guide](desktop-win7/README.md) for usage, builds, and Windows 7 verification status.
+
+下文为上游 OneSend 项目说明。其中的发布链接指向上游版本。
 
 <p align="center">
   <img src="assets/brand/onesend-icon-1024.png" width="112" alt="OneSend optical data icon">
